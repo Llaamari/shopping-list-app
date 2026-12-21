@@ -166,8 +166,7 @@ export const addShoppingItem = async (
     createdAt: serverTimestamp(),
   };
 
-  const documentReference: DocumentReference<DocumentData> =
-    await addDoc(itemsCollection, itemData);
+  await addDoc(itemsCollection, itemData);
 };
 
 // Deletes a shopping item from Firestore.
