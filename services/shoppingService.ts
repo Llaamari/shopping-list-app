@@ -6,6 +6,8 @@ import {
   Timestamp,
   addDoc,
   serverTimestamp,
+  doc,
+  deleteDoc,
 } from 'firebase/firestore';
 
 import type {
@@ -165,4 +167,18 @@ export const addShoppingItem = async (
 
   const documentReference: DocumentReference<DocumentData> =
     await addDoc(itemsCollection, itemData);
+};
+
+// Deletes a shopping item from Firestore.
+export const deleteShoppingItem = async (
+  userId: string,
+  itemId: string
+): Promise<void> => {
+  const itemsCollection: CollectionReference<DocumentData> =
+    getShoppingItemsCollection(userId);
+
+  const itemReference: DocumentReference<DocumentData> =
+    doc(itemsCollection, itemId);
+
+  await deleteDoc(itemReference);
 };

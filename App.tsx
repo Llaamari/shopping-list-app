@@ -11,6 +11,7 @@ import {
   TextInput,
   Pressable,
   Keyboard,
+  Alert,
 } from 'react-native';
 
 import type {
@@ -37,6 +38,7 @@ import { auth } from './config/firebase';
 import {
   subscribeToShoppingItems,
   addShoppingItem,
+  deleteShoppingItem,
 } from './services/shoppingService';
 
 import type {
@@ -71,6 +73,12 @@ export default function App(): ReactElement {
     useState<boolean>(false);
     
   const [addError, setAddError] =
+    useState<string | null>(null);
+
+  const [deletingItemId, setDeletingItemId] =
+    useState<string | null>(null);
+
+  const [deleteError, setDeleteError] =
     useState<string | null>(null);
 
   // Handles anonymous authentication.
@@ -208,6 +216,61 @@ export default function App(): ReactElement {
       setIsAdding(false);
     }
   };
+  
+  // Handles deleting a shopping item.
+  const handleDeleteItem = async (
+    itemId: string
+  ): Promise<void> => {
+    if (userId === null || deletingItemId !== null) {
+      return;
+    }
+    
+    setDeleteError(null);
+    setDeletingItemId(itemId);
+    
+    try {
+      await deleteShoppingItem(userId, itemId);
+    } catch (error: unknown) {
+      const message: string =
+        error instanceof Error
+          ? error.message
+          : 'Failed to delete shopping item.';
+          
+      setDeleteError(message);
+    } finally {
+      setDeletingItemId(null);
+    }
+  };
+  
+  // Asks the user to confirm item deletion.
+  const confirmDeleteItem = (
+    item: ShoppingItem
+  ): void => {
+    if (deletingItemId !== null) {
+      return;
+    }
+    
+    Alert.alert(
+      'Delete item?',
+      `Are you sure you want to delete "${item.name}"?`,
+      [
+        {
+          text: 'Cancel',
+          style: 'cancel',
+        },
+        {
+          text: 'Delete',
+          style: 'destructive',
+          onPress: (): void => {
+            void handleDeleteItem(item.id);
+          },
+        },
+      ],
+      {
+        cancelable: true,
+      }
+    );
+  };
 
   // Handles changes to the item name.
   const handleItemNameChange = (
@@ -227,6 +290,12 @@ export default function App(): ReactElement {
   const renderItem = (
     { item }: ListRenderItemInfo<ShoppingItem>
   ): ReactElement => {
+    const isDeleting: boolean =
+      deletingItemId === item.id;
+
+    const isDeleteDisabled: boolean =
+      deletingItemId !== null;
+
     return (
       <View style={styles.itemContainer}>
         <Text style={styles.itemIcon}>
@@ -241,6 +310,35 @@ export default function App(): ReactElement {
         >
           {item.name}
         </Text>
+
+        <Pressable
+          style={[
+            styles.deleteButton,
+            isDeleteDisabled &&
+              styles.disabledDeleteButton,
+          ]}
+          disabled={isDeleteDisabled}
+          onPress={(): void => {
+            confirmDeleteItem(item);
+          }}
+          accessibilityRole="button"
+          accessibilityLabel={`Delete ${item.name}`}
+          accessibilityState={{
+            disabled: isDeleteDisabled,
+            busy: isDeleting,
+          }}
+        >
+          {isDeleting ? (
+            <ActivityIndicator
+              size="small"
+              color="#FF9D9D"
+            />
+          ) : (
+            <Text style={styles.deleteButtonText}>
+              ✕
+            </Text>
+          )}
+        </Pressable>
       </View>
     );
   };
@@ -386,6 +484,26 @@ export default function App(): ReactElement {
                 ● List loaded
               </Text>
             </View>
+
+            {deleteError !== null && (
+              <View style={styles.deleteErrorContainer}>
+                <Text style={styles.deleteErrorText}>
+                  {deleteError}
+                </Text>
+                
+                <Pressable
+                  onPress={(): void => {
+                    setDeleteError(null);
+                  }}
+                  accessibilityRole="button"
+                  accessibilityLabel="Dismiss error"
+                >
+                  <Text style={styles.dismissErrorText}>
+                    Dismiss
+                  </Text>
+                </Pressable>
+              </View>
+            )}
 
             {/* Typing the FlatList component */}
             <FlatList<ShoppingItem>
@@ -584,5 +702,42 @@ const styles = StyleSheet.create({
     fontSize: 14,
     color: '#FF9D9D',
     marginTop: 10,
+  },
+  deleteButton: {
+    backgroundColor: '#493535',
+    borderRadius: 8,
+    width: 44,
+    height: 44,
+    marginLeft: 12,
+    justifyContent: 'center',
+    alignItems: 'center',
+  },
+  deleteButtonText: {
+    color: '#FF9D9D',
+    fontSize: 20,
+    fontWeight: 'bold',
+  },
+  disabledDeleteButton: {
+    opacity: 0.5,
+  },
+  deleteErrorContainer: {
+    backgroundColor: '#493535',
+    borderRadius: 8,
+    marginHorizontal: 24,
+    marginBottom: 16,
+    padding: 12,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 12,
+  },
+  deleteErrorText: {
+    flex: 1,
+    color: '#FFCDCD',
+    fontSize: 14,
+  },
+  dismissErrorText: {
+    color: '#FF9D9D',
+    fontSize: 14,
+    fontWeight: '600',
   },
 });
