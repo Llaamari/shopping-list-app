@@ -8,6 +8,9 @@ import {
   ActivityIndicator,
   FlatList,
   StyleSheet,
+  TextInput,
+  Pressable,
+  Keyboard,
 } from 'react-native';
 
 import type {
@@ -33,10 +36,12 @@ import { auth } from './config/firebase';
 
 import {
   subscribeToShoppingItems,
+  addShoppingItem,
 } from './services/shoppingService';
 
 import type {
   ShoppingItem,
+  NewShoppingItem,
 } from './types/shoppingItem';
 
 export default function App(): ReactElement {
@@ -57,6 +62,15 @@ export default function App(): ReactElement {
     useState<string | null>(null);
 
   const [itemsError, setItemsError] =
+    useState<string | null>(null);
+
+  const [itemName, setItemName] =
+    useState<string>('');
+    
+  const [isAdding, setIsAdding] =
+    useState<boolean>(false);
+    
+  const [addError, setAddError] =
     useState<string | null>(null);
 
   // Handles anonymous authentication.
@@ -149,6 +163,65 @@ export default function App(): ReactElement {
       unsubscribe();
     };
   }, [userId]);
+  
+  // Handles adding a new shopping item.
+  const handleAddItem = async (): Promise<void> => {
+    if (userId === null || isAdding) {
+      return;
+    }
+    
+    const trimmedName: string = itemName.trim();
+    
+    setAddError(null);
+    
+    if (trimmedName.length === 0) {
+      setAddError('Please enter an item name.');
+      return;
+    }
+    
+    if (trimmedName.length > 100) {
+      setAddError(
+        'Item name cannot exceed 100 characters.'
+      );
+      return;
+    }
+    
+    const newItem: NewShoppingItem = {
+      name: trimmedName,
+    };
+    
+    setIsAdding(true);
+    
+    try {
+      await addShoppingItem(userId, newItem);
+      
+      setItemName('');
+      Keyboard.dismiss();
+    } catch (error: unknown) {
+      const message: string =
+        error instanceof Error
+        ? error.message
+        : 'Failed to add shopping item.';
+        
+      setAddError(message);
+    } finally {
+      setIsAdding(false);
+    }
+  };
+
+  // Handles changes to the item name.
+  const handleItemNameChange = (
+    value: string
+  ): void => {
+    setItemName(value);
+    setAddError(null);
+  };
+
+  const canAddItem: boolean =
+    userId !== null &&
+    itemName.trim().length > 0 &&
+    itemName.trim().length <= 100 &&
+    !isAdding;
 
   // Renders an individual shopping item.
   const renderItem = (
@@ -237,13 +310,80 @@ export default function App(): ReactElement {
           </View>
         ) : (
           <>
+          <View style={styles.addContainer}>
+            <Text style={styles.addTitle}>
+              Add a new item
+            </Text>
+            
+            <View style={styles.inputRow}>
+              <TextInput
+                style={styles.input}
+                value={itemName}
+                onChangeText={handleItemNameChange}
+                placeholder="e.g. Apples"
+                placeholderTextColor="#8CA99A"
+                maxLength={100}
+                editable={!isAdding}
+                returnKeyType="done"
+                onSubmitEditing={(): void => {
+                  if (canAddItem) {
+                    void handleAddItem();
+                  }
+                }}
+                accessibilityLabel="Item name"
+              />
+              
+              <Pressable
+                style={[
+                  styles.addButton,
+                  !canAddItem && styles.disabledButton,
+                ]}
+                disabled={!canAddItem}
+                onPress={(): void => {
+                  void handleAddItem();
+                }}
+                accessibilityRole="button"
+                accessibilityLabel="Add shopping item"
+                accessibilityState={{
+                  disabled: !canAddItem,
+                  busy: isAdding,
+                }}
+              >
+                {isAdding ? (
+                  <ActivityIndicator
+                    size="small"
+                    color="#FFFFFF"
+                  />
+                ) : (
+                  <Text
+                    style={[
+                      styles.addButtonText,
+                      !canAddItem && styles.disabledButtonText,
+                    ]}
+                  >
+                    + Add
+                  </Text>
+                )}
+              </Pressable>
+            </View>
+            
+            <Text style={styles.characterCount}>
+              {itemName.length}/100
+            </Text>
+            
+            {addError !== null && (
+              <Text style={styles.addErrorText}>
+                {addError}
+              </Text>
+            )}
+          </View>
             <View style={styles.summaryContainer}>
               <Text style={styles.summaryText}>
                 {items.length} items
               </Text>
 
               <Text style={styles.connectionText}>
-                ● Connected
+                ● List loaded
               </Text>
             </View>
 
@@ -254,6 +394,7 @@ export default function App(): ReactElement {
               keyExtractor={
                 (item: ShoppingItem): string => item.id
               }
+              keyboardShouldPersistTaps="handled"
               ListEmptyComponent={renderEmptyList}
               contentContainerStyle={
                 styles.listContent
@@ -381,5 +522,67 @@ const styles = StyleSheet.create({
     fontSize: 14,
     textAlign: 'center',
     marginTop: 12,
+  },
+  addContainer: {
+    backgroundColor: '#294038',
+    marginHorizontal: 24,
+    marginBottom: 16,
+    padding: 16,
+    borderRadius: 12,
+  },
+  addTitle: {
+    fontSize: 16,
+    fontWeight: '600',
+    color: '#FFFFFF',
+    marginBottom: 12,
+  },
+  inputRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+  },
+  input: {
+    flex: 1,
+    minWidth: 0,
+    minHeight: 48,
+    backgroundColor: '#14251F',
+    borderWidth: 1,
+    borderColor: '#40584C',
+    borderRadius: 8,
+    paddingHorizontal: 12,
+    paddingVertical: 10,
+    fontSize: 16,
+    color: '#FFFFFF',
+  },
+  addButton: {
+    backgroundColor: '#81D6A4',
+    borderRadius: 8,
+    minHeight: 48,
+    minWidth: 80,
+    paddingHorizontal: 14,
+    justifyContent: 'center',
+    alignItems: 'center',
+  },
+  addButtonText: {
+    fontSize: 16,
+    fontWeight: 'bold',
+    color: '#14251F',
+  },
+  disabledButton: {
+    backgroundColor: '#40584C',
+  },
+  disabledButtonText: {
+    color: '#B5CFC1',
+  },
+  characterCount: {
+    fontSize: 12,
+    color: '#B5CFC1',
+    textAlign: 'right',
+    marginTop: 6,
+  },
+  addErrorText: {
+    fontSize: 14,
+    color: '#FF9D9D',
+    marginTop: 10,
   },
 });

@@ -4,6 +4,8 @@ import {
   orderBy,
   onSnapshot,
   Timestamp,
+  addDoc,
+  serverTimestamp,
 } from 'firebase/firestore';
 
 import type {
@@ -14,6 +16,8 @@ import type {
   QueryDocumentSnapshot,
   FirestoreError,
   Unsubscribe,
+  FieldValue,
+  DocumentReference,
 } from 'firebase/firestore';
 
 import { db } from '../config/firebase';
@@ -21,6 +25,7 @@ import { db } from '../config/firebase';
 import type {
   ShoppingItem,
   ShoppingItemDocument,
+  NewShoppingItem,
 } from '../types/shoppingItem';
 
 // Returns the shopping items collection for a specific user.
@@ -126,4 +131,38 @@ export const subscribeToShoppingItems = (
   );
 
   return unsubscribe;
+};
+
+// Adds a new shopping item to Firestore.
+export const addShoppingItem = async (
+  userId: string,
+  newItem: NewShoppingItem
+): Promise<void> => {
+  const name: string = newItem.name.trim();
+
+  if (name.length === 0) {
+    throw new Error('Item name cannot be empty.');
+  }
+
+  if (name.length > 100) {
+    throw new Error(
+      'Item name cannot exceed 100 characters.'
+    );
+  }
+
+  const itemsCollection: CollectionReference<DocumentData> =
+    getShoppingItemsCollection(userId);
+
+  const itemData: {
+    name: string;
+    purchased: boolean;
+    createdAt: FieldValue;
+  } = {
+    name: name,
+    purchased: false,
+    createdAt: serverTimestamp(),
+  };
+
+  const documentReference: DocumentReference<DocumentData> =
+    await addDoc(itemsCollection, itemData);
 };
