@@ -1,8 +1,8 @@
 # Shopping List App
 
-A mobile shopping list application built with React Native, Expo, TypeScript, and Firebase.
+A mobile shopping list application built with React Native, Expo, TypeScript and Firebase.
 
-The application was developed as the eighth weekly assignment for the React Native course at Oulu University of Applied Sciences (Oamk).
+The application was developed as part of a school course.
 
 ## Features
 
@@ -66,8 +66,6 @@ EXPO_PUBLIC_FIREBASE_APP_ID=
 ```
 
 Fill in the values using the Firebase web application configuration.
-
-The `.env` file is excluded from version control. The `EXPO_PUBLIC_` variables are included in the client application and must not contain private server credentials.
 
 ### 5. Start the application
 
