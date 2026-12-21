@@ -8,6 +8,7 @@ import {
   serverTimestamp,
   doc,
   deleteDoc,
+  updateDoc,
 } from 'firebase/firestore';
 
 import type {
@@ -181,4 +182,23 @@ export const deleteShoppingItem = async (
     doc(itemsCollection, itemId);
 
   await deleteDoc(itemReference);
+};
+
+// Updates the purchased status of a shopping item.
+export const updateShoppingItemPurchased = async (
+  userId: string,
+  itemId: string,
+  purchased: boolean
+): Promise<void> => {
+  const itemsCollection: CollectionReference<DocumentData> =
+    getShoppingItemsCollection(userId);
+
+  const itemReference: DocumentReference<DocumentData> =
+    doc(itemsCollection, itemId);
+
+  const updatedData: { purchased: boolean } = {
+    purchased: purchased,
+  };
+
+  await updateDoc(itemReference, updatedData);
 };

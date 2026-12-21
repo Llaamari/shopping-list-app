@@ -39,6 +39,7 @@ import {
   subscribeToShoppingItems,
   addShoppingItem,
   deleteShoppingItem,
+  updateShoppingItemPurchased,
 } from './services/shoppingService';
 
 import type {
@@ -79,6 +80,12 @@ export default function App(): ReactElement {
     useState<string | null>(null);
 
   const [deleteError, setDeleteError] =
+    useState<string | null>(null);
+
+  const [updatingItemId, setUpdatingItemId] =
+    useState<string | null>(null);
+
+  const [updateError, setUpdateError] =
     useState<string | null>(null);
 
   // Handles anonymous authentication.
@@ -221,7 +228,11 @@ export default function App(): ReactElement {
   const handleDeleteItem = async (
     itemId: string
   ): Promise<void> => {
-    if (userId === null || deletingItemId !== null) {
+    if (
+      userId === null ||
+      deletingItemId !== null ||
+      updatingItemId !== null
+    ) {
       return;
     }
     
@@ -246,7 +257,10 @@ export default function App(): ReactElement {
   const confirmDeleteItem = (
     item: ShoppingItem
   ): void => {
-    if (deletingItemId !== null) {
+    if (
+      deletingItemId !== null ||
+      updatingItemId !== null
+    ) {
       return;
     }
     
@@ -286,6 +300,42 @@ export default function App(): ReactElement {
     itemName.trim().length <= 100 &&
     !isAdding;
 
+  // Toggles the purchased status of a shopping item.
+  const handleTogglePurchased = async (
+    item: ShoppingItem
+  ): Promise<void> => {
+    if (
+      userId === null ||
+      updatingItemId !== null ||
+      deletingItemId !== null
+    ) {
+      return;
+    }
+
+    setUpdateError(null);
+    setUpdatingItemId(item.id);
+
+    const newPurchasedStatus: boolean =
+      !item.purchased;
+
+    try {
+      await updateShoppingItemPurchased(
+        userId,
+        item.id,
+        newPurchasedStatus
+      );
+    } catch (error: unknown) {
+      const message: string =
+        error instanceof Error
+          ? error.message
+          : 'Failed to update shopping item.';
+
+      setUpdateError(message);
+    } finally {
+      setUpdatingItemId(null);
+    }
+  };
+
   // Renders an individual shopping item.
   const renderItem = (
     { item }: ListRenderItemInfo<ShoppingItem>
@@ -293,14 +343,54 @@ export default function App(): ReactElement {
     const isDeleting: boolean =
       deletingItemId === item.id;
 
-    const isDeleteDisabled: boolean =
-      deletingItemId !== null;
+    const isUpdating: boolean =
+      updatingItemId === item.id;
+
+    const areItemActionsDisabled: boolean =
+      deletingItemId !== null ||
+      updatingItemId !== null;
 
     return (
       <View style={styles.itemContainer}>
-        <Text style={styles.itemIcon}>
-          {item.purchased ? '✓' : '○'}
-        </Text>
+        <Pressable
+          style={[
+            styles.toggleButton,
+            areItemActionsDisabled &&
+              styles.disabledToggleButton,
+          ]}
+          disabled={areItemActionsDisabled}
+          onPress={(): void => {
+            void handleTogglePurchased(item);
+          }}
+          accessibilityRole="checkbox"
+          accessibilityLabel={item.name}
+          accessibilityState={{
+            checked: item.purchased,
+            disabled: areItemActionsDisabled,
+            busy: isUpdating,
+          }}
+        >
+          {isUpdating ? (
+            <ActivityIndicator
+              size="small"
+              color="#81D6A4"
+            />
+          ) : (
+            <View
+              style={[
+                styles.checkbox,
+                item.purchased &&
+                  styles.checkedCheckbox,
+              ]}
+            >
+              {item.purchased && (
+                <Text style={styles.checkmark}>
+                  ✓
+                </Text>
+              )}
+            </View>
+          )}
+        </Pressable>
 
         <Text
           style={[
@@ -314,17 +404,17 @@ export default function App(): ReactElement {
         <Pressable
           style={[
             styles.deleteButton,
-            isDeleteDisabled &&
+            areItemActionsDisabled &&
               styles.disabledDeleteButton,
           ]}
-          disabled={isDeleteDisabled}
+          disabled={areItemActionsDisabled}
           onPress={(): void => {
             confirmDeleteItem(item);
           }}
           accessibilityRole="button"
           accessibilityLabel={`Delete ${item.name}`}
           accessibilityState={{
-            disabled: isDeleteDisabled,
+            disabled: areItemActionsDisabled,
             busy: isDeleting,
           }}
         >
@@ -505,6 +595,26 @@ export default function App(): ReactElement {
               </View>
             )}
 
+            {updateError !== null && (
+              <View style={styles.deleteErrorContainer}>
+                <Text style={styles.deleteErrorText}>
+                  {updateError}
+                </Text>
+                
+                <Pressable
+                  onPress={(): void => {
+                    setUpdateError(null);
+                  }}
+                  accessibilityRole="button"
+                  accessibilityLabel="Dismiss update error"
+                >
+                  <Text style={styles.dismissErrorText}>
+                    Dismiss
+                  </Text>
+                </Pressable>
+              </View>
+            )}
+
             {/* Typing the FlatList component */}
             <FlatList<ShoppingItem>
               data={items}
@@ -580,11 +690,6 @@ const styles = StyleSheet.create({
     marginBottom: 12,
     flexDirection: 'row',
     alignItems: 'center',
-  },
-  itemIcon: {
-    fontSize: 24,
-    color: '#81D6A4',
-    marginRight: 12,
   },
   itemName: {
     flex: 1,
@@ -739,5 +844,32 @@ const styles = StyleSheet.create({
     color: '#FF9D9D',
     fontSize: 14,
     fontWeight: '600',
+  },
+  toggleButton: {
+    width: 44,
+    height: 44,
+    marginRight: 12,
+    justifyContent: 'center',
+    alignItems: 'center',
+  },
+  disabledToggleButton: {
+    opacity: 0.6,
+  },
+  checkbox: {
+    width: 28,
+    height: 28,
+    borderRadius: 14,
+    borderWidth: 2,
+    borderColor: '#81D6A4',
+    justifyContent: 'center',
+    alignItems: 'center',
+  },
+  checkedCheckbox: {
+    backgroundColor: '#81D6A4',
+  },
+  checkmark: {
+    fontSize: 18,
+    fontWeight: 'bold',
+    color: '#14251F',
   },
 });
