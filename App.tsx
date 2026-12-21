@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useState } from 'react';
 import type { ReactElement } from 'react';
 
 import {
@@ -6,7 +6,7 @@ import {
   Text,
   StatusBar,
   ActivityIndicator,
-  FlatList,
+  SectionList,
   StyleSheet,
   TextInput,
   Pressable,
@@ -15,7 +15,9 @@ import {
 } from 'react-native';
 
 import type {
-  ListRenderItemInfo,
+  SectionListData,
+  SectionListRenderItemInfo,
+  DimensionValue,
 } from 'react-native';
 
 import {
@@ -24,246 +26,119 @@ import {
 } from 'react-native-safe-area-context';
 
 import {
-  onAuthStateChanged,
-  signInAnonymously,
-} from 'firebase/auth';
+  useShoppingList,
+} from './hooks/useShoppingList';
 
 import type {
-  User,
-  Unsubscribe,
-} from 'firebase/auth';
+  UseShoppingListResult,
+} from './hooks/useShoppingList';
 
-import { auth } from './config/firebase';
-
-import {
-  subscribeToShoppingItems,
-  addShoppingItem,
-  deleteShoppingItem,
-  updateShoppingItemPurchased,
-} from './services/shoppingService';
+import ShoppingListItem from
+  './components/ShoppingListItem';
 
 import type {
   ShoppingItem,
-  NewShoppingItem,
 } from './types/shoppingItem';
 
+// Defines the metadata of a shopping list section.
+interface ShoppingSection {
+  title: string;
+  purchased: boolean;
+  data: readonly ShoppingItem[];
+}
+
 export default function App(): ReactElement {
-  const [user, setUser] =
-    useState<User | null>(null);
-
-  // Shopping list status
-  const [items, setItems] =
-    useState<ShoppingItem[]>([]);
-
-  const [isAuthLoading, setIsAuthLoading] =
-    useState<boolean>(true);
-
-  const [isItemsLoading, setIsItemsLoading] =
-    useState<boolean>(true);
-
-  const [authError, setAuthError] =
-    useState<string | null>(null);
-
-  const [itemsError, setItemsError] =
-    useState<string | null>(null);
-
   const [itemName, setItemName] =
     useState<string>('');
-    
-  const [isAdding, setIsAdding] =
-    useState<boolean>(false);
-    
-  const [addError, setAddError] =
-    useState<string | null>(null);
 
-  const [deletingItemId, setDeletingItemId] =
-    useState<string | null>(null);
+  const shoppingList: UseShoppingListResult =
+    useShoppingList();
 
-  const [deleteError, setDeleteError] =
-    useState<string | null>(null);
+  const {
+    remainingItems,
+    purchasedItems,
+    progress,
+    isLoading,
+    error,
+    isAdding,
+    deletingItemId,
+    updatingItemId,
+    addError,
+    actionError,
+    addItem,
+    deleteItem,
+    togglePurchased,
+    clearAddError,
+    clearActionError,
+  } = shoppingList;
 
-  const [updatingItemId, setUpdatingItemId] =
-    useState<string | null>(null);
+  const canAddItem: boolean =
+    itemName.trim().length > 0 &&
+    itemName.trim().length <= 100 &&
+    !isAdding;
 
-  const [updateError, setUpdateError] =
-    useState<string | null>(null);
+  const areItemActionsDisabled: boolean =
+    deletingItemId !== null ||
+    updatingItemId !== null;
 
-  // Handles anonymous authentication.
-  useEffect((): (() => void) => {
-    let isActive: boolean = true;
-    let isSigningIn: boolean = false;
+  // Defines the shopping list sections.
+  const sections: SectionListData<
+    ShoppingItem,
+    ShoppingSection
+  >[] = [
+    {
+      title: 'To buy',
+      purchased: false,
+      data: remainingItems,
+    },
+    {
+      title: 'Purchased',
+      purchased: true,
+      data: purchasedItems,
+    },
+  ];
 
-    // Signs the user in anonymously.
-    const handleSignIn = async (): Promise<void> => {
-      if (isSigningIn) {
-        return;
-      }
+  const progressWidth: DimensionValue =
+    `${progress.percentage}%`;
 
-      isSigningIn = true;
+  // Handles changes to the item name.
+  const handleItemNameChange = (
+    value: string
+  ): void => {
+    setItemName(value);
+    clearAddError();
+  };
 
-      try {
-        await signInAnonymously(auth);
-      } catch (error: unknown) {
-        if (isActive) {
-          const message: string =
-            error instanceof Error
-              ? error.message
-              : 'Authentication failed.';
-
-          setAuthError(message);
-          setIsAuthLoading(false);
-        }
-      } finally {
-        isSigningIn = false;
-      }
-    };
-
-    // Listens for authentication state changes.
-    const unsubscribe: Unsubscribe =
-      onAuthStateChanged(
-        auth,
-        (currentUser: User | null): void => {
-          if (!isActive) {
-            return;
-          }
-
-          setUser(currentUser);
-
-          if (currentUser !== null) {
-            setAuthError(null);
-            setIsAuthLoading(false);
-          } else {
-            setIsAuthLoading(true);
-            void handleSignIn();
-          }
-        }
-      );
-
-    // Removes the listener when the component unmounts.
-    return (): void => {
-      isActive = false;
-      unsubscribe();
-    };
-  }, []);
-
-  const userId: string | null = user?.uid ?? null;
-
-  // Retrieves shopping items after authentication.
-  useEffect((): (() => void) | undefined => {
-    setItems([]);
-    setItemsError(null);
-    setIsItemsLoading(true);
-
-    if (userId === null) {
-      return;
-    }
-
-    const unsubscribe: Unsubscribe =
-      subscribeToShoppingItems(
-        userId,
-
-        (updatedItems: ShoppingItem[]): void => {
-          setItems(updatedItems);
-          setItemsError(null);
-          setIsItemsLoading(false);
-        },
-
-        (error: Error): void => {
-          setItemsError(error.message);
-          setIsItemsLoading(false);
-        }
-      );
-
-    return (): void => {
-      unsubscribe();
-    };
-  }, [userId]);
-  
-  // Handles adding a new shopping item.
+  // Handles adding an item through the user interface.
   const handleAddItem = async (): Promise<void> => {
-    if (userId === null || isAdding) {
+    if (!canAddItem) {
       return;
     }
-    
-    const trimmedName: string = itemName.trim();
-    
-    setAddError(null);
-    
-    if (trimmedName.length === 0) {
-      setAddError('Please enter an item name.');
-      return;
-    }
-    
-    if (trimmedName.length > 100) {
-      setAddError(
-        'Item name cannot exceed 100 characters.'
-      );
-      return;
-    }
-    
-    const newItem: NewShoppingItem = {
-      name: trimmedName,
-    };
-    
-    setIsAdding(true);
-    
-    try {
-      await addShoppingItem(userId, newItem);
-      
+
+    const success: boolean =
+      await addItem(itemName);
+
+    if (success) {
       setItemName('');
       Keyboard.dismiss();
-    } catch (error: unknown) {
-      const message: string =
-        error instanceof Error
-        ? error.message
-        : 'Failed to add shopping item.';
-        
-      setAddError(message);
-    } finally {
-      setIsAdding(false);
     }
   };
-  
-  // Handles deleting a shopping item.
-  const handleDeleteItem = async (
-    itemId: string
-  ): Promise<void> => {
-    if (
-      userId === null ||
-      deletingItemId !== null ||
-      updatingItemId !== null
-    ) {
-      return;
-    }
-    
-    setDeleteError(null);
-    setDeletingItemId(itemId);
-    
-    try {
-      await deleteShoppingItem(userId, itemId);
-    } catch (error: unknown) {
-      const message: string =
-        error instanceof Error
-          ? error.message
-          : 'Failed to delete shopping item.';
-          
-      setDeleteError(message);
-    } finally {
-      setDeletingItemId(null);
-    }
+
+  // Handles the purchased status button.
+  const handleTogglePurchased = (
+    item: ShoppingItem
+  ): void => {
+    void togglePurchased(item);
   };
   
   // Asks the user to confirm item deletion.
   const confirmDeleteItem = (
     item: ShoppingItem
   ): void => {
-    if (
-      deletingItemId !== null ||
-      updatingItemId !== null
-    ) {
+    if (areItemActionsDisabled) {
       return;
     }
-    
+
     Alert.alert(
       'Delete item?',
       `Are you sure you want to delete "${item.name}"?`,
@@ -276,7 +151,7 @@ export default function App(): ReactElement {
           text: 'Delete',
           style: 'destructive',
           onPress: (): void => {
-            void handleDeleteItem(item.id);
+            void deleteItem(item.id);
           },
         },
       ],
@@ -286,177 +161,78 @@ export default function App(): ReactElement {
     );
   };
 
-  // Handles changes to the item name.
-  const handleItemNameChange = (
-    value: string
-  ): void => {
-    setItemName(value);
-    setAddError(null);
-  };
-
-  const canAddItem: boolean =
-    userId !== null &&
-    itemName.trim().length > 0 &&
-    itemName.trim().length <= 100 &&
-    !isAdding;
-
-  // Toggles the purchased status of a shopping item.
-  const handleTogglePurchased = async (
-    item: ShoppingItem
-  ): Promise<void> => {
-    if (
-      userId === null ||
-      updatingItemId !== null ||
-      deletingItemId !== null
-    ) {
-      return;
-    }
-
-    setUpdateError(null);
-    setUpdatingItemId(item.id);
-
-    const newPurchasedStatus: boolean =
-      !item.purchased;
-
-    try {
-      await updateShoppingItemPurchased(
-        userId,
-        item.id,
-        newPurchasedStatus
-      );
-    } catch (error: unknown) {
-      const message: string =
-        error instanceof Error
-          ? error.message
-          : 'Failed to update shopping item.';
-
-      setUpdateError(message);
-    } finally {
-      setUpdatingItemId(null);
-    }
-  };
-
   // Renders an individual shopping item.
-  const renderItem = (
-    { item }: ListRenderItemInfo<ShoppingItem>
-  ): ReactElement => {
-    const isDeleting: boolean =
-      deletingItemId === item.id;
-
-    const isUpdating: boolean =
-      updatingItemId === item.id;
-
-    const areItemActionsDisabled: boolean =
-      deletingItemId !== null ||
-      updatingItemId !== null;
-
+  const renderItem = ({
+    item,
+  }: SectionListRenderItemInfo<
+    ShoppingItem,
+    ShoppingSection
+  >): ReactElement => {
     return (
-      <View style={styles.itemContainer}>
-        <Pressable
-          style={[
-            styles.toggleButton,
-            areItemActionsDisabled &&
-              styles.disabledToggleButton,
-          ]}
-          disabled={areItemActionsDisabled}
-          onPress={(): void => {
-            void handleTogglePurchased(item);
-          }}
-          accessibilityRole="checkbox"
-          accessibilityLabel={item.name}
-          accessibilityState={{
-            checked: item.purchased,
-            disabled: areItemActionsDisabled,
-            busy: isUpdating,
-          }}
-        >
-          {isUpdating ? (
-            <ActivityIndicator
-              size="small"
-              color="#81D6A4"
-            />
-          ) : (
-            <View
-              style={[
-                styles.checkbox,
-                item.purchased &&
-                  styles.checkedCheckbox,
-              ]}
-            >
-              {item.purchased && (
-                <Text style={styles.checkmark}>
-                  ✓
-                </Text>
-              )}
-            </View>
-          )}
-        </Pressable>
+      <ShoppingListItem
+        item={item}
+        isDeleting={deletingItemId === item.id}
+        isUpdating={updatingItemId === item.id}
+        disabled={areItemActionsDisabled}
+        onToggle={handleTogglePurchased}
+        onDelete={confirmDeleteItem}
+      />
+    );
+  };
 
+  // Renders the header of a shopping list section.
+  const renderSectionHeader = ({
+    section,
+  }: {
+    section: SectionListData<
+      ShoppingItem,
+      ShoppingSection
+    >;
+  }): ReactElement => {
+    return (
+      <View style={styles.sectionHeader}>
         <Text
           style={[
-            styles.itemName,
-            item.purchased && styles.purchasedItem,
+            styles.sectionTitle,
+            section.purchased &&
+              styles.purchasedSectionTitle,
           ]}
         >
-          {item.name}
+          {section.title}
         </Text>
 
-        <Pressable
-          style={[
-            styles.deleteButton,
-            areItemActionsDisabled &&
-              styles.disabledDeleteButton,
-          ]}
-          disabled={areItemActionsDisabled}
-          onPress={(): void => {
-            confirmDeleteItem(item);
-          }}
-          accessibilityRole="button"
-          accessibilityLabel={`Delete ${item.name}`}
-          accessibilityState={{
-            disabled: areItemActionsDisabled,
-            busy: isDeleting,
-          }}
-        >
-          {isDeleting ? (
-            <ActivityIndicator
-              size="small"
-              color="#FF9D9D"
-            />
-          ) : (
-            <Text style={styles.deleteButtonText}>
-              ✕
-            </Text>
-          )}
-        </Pressable>
+        <Text style={styles.sectionCount}>
+          {section.data.length} items
+        </Text>
       </View>
     );
   };
 
-  // Renders the empty shopping list.
-  const renderEmptyList = (): ReactElement => {
+  // Displays a message when a section is empty.
+  const renderSectionFooter = ({
+    section,
+  }: {
+    section: SectionListData<
+      ShoppingItem,
+      ShoppingSection
+    >;
+  }): ReactElement | null => {
+    if (section.data.length > 0) {
+      return null;
+    }
+
+    const message: string = section.purchased
+      ? 'No purchased items yet.'
+      : 'Nothing left to buy.';
+
     return (
-      <View style={styles.emptyContainer}>
-        <Text style={styles.emptyIcon}>
-          🛍️
-        </Text>
-
-        <Text style={styles.emptyTitle}>
-          Your shopping list is empty
-        </Text>
-
-        <Text style={styles.emptyText}>
-          Your items will appear here.
+      <View style={styles.emptySection}>
+        <Text style={styles.emptySectionText}>
+          {message}
         </Text>
       </View>
     );
   };
-
-  const isLoading: boolean =
-    isAuthLoading || isItemsLoading;
-
-  const error: string | null =
-    authError ?? itemsError;
 
   return (
     <SafeAreaProvider>
@@ -491,145 +267,201 @@ export default function App(): ReactElement {
             />
 
             <Text style={styles.loadingText}>
-              {isAuthLoading
-                ? 'Connecting to Firebase...'
-                : 'Loading shopping items...'}
+              Loading shopping list...
             </Text>
           </View>
         ) : (
-          <>
-          <View style={styles.addContainer}>
-            <Text style={styles.addTitle}>
-              Add a new item
-            </Text>
-            
-            <View style={styles.inputRow}>
-              <TextInput
-                style={styles.input}
-                value={itemName}
-                onChangeText={handleItemNameChange}
-                placeholder="e.g. Apples"
-                placeholderTextColor="#8CA99A"
-                maxLength={100}
-                editable={!isAdding}
-                returnKeyType="done"
-                onSubmitEditing={(): void => {
-                  if (canAddItem) {
-                    void handleAddItem();
-                  }
-                }}
-                accessibilityLabel="Item name"
-              />
-              
-              <Pressable
-                style={[
-                  styles.addButton,
-                  !canAddItem && styles.disabledButton,
-                ]}
-                disabled={!canAddItem}
-                onPress={(): void => {
-                  void handleAddItem();
-                }}
-                accessibilityRole="button"
-                accessibilityLabel="Add shopping item"
-                accessibilityState={{
-                  disabled: !canAddItem,
-                  busy: isAdding,
-                }}
-              >
-                {isAdding ? (
-                  <ActivityIndicator
-                    size="small"
-                    color="#FFFFFF"
-                  />
-                ) : (
-                  <Text
-                    style={[
-                      styles.addButtonText,
-                      !canAddItem && styles.disabledButtonText,
-                    ]}
+          <SectionList<
+            ShoppingItem,
+            ShoppingSection
+          >
+            sections={
+              progress.total === 0 ? [] : sections
+            }
+            renderItem={renderItem}
+            renderSectionHeader={renderSectionHeader}
+            renderSectionFooter={renderSectionFooter}
+            keyExtractor={
+              (item: ShoppingItem): string =>
+                item.id
+            }
+            stickySectionHeadersEnabled={false}
+            keyboardShouldPersistTaps="handled"
+            contentContainerStyle={styles.listContent}
+            style={styles.list}
+            ListHeaderComponent={
+              <>
+                <View style={styles.progressContainer}>
+                  <View style={styles.progressHeader}>
+                    <Text style={styles.cardTitle}>
+                      Shopping progress
+                    </Text>
+
+                    <Text style={styles.percentage}>
+                      {progress.percentage}%
+                    </Text>
+                  </View>
+
+                  <View
+                    style={styles.progressTrack}
+                    accessible={true}
+                    accessibilityRole="progressbar"
+                    accessibilityLabel="Shopping progress"
+                    accessibilityValue={{
+                      min: 0,
+                      max: 100,
+                      now: progress.percentage,
+                    }}
                   >
-                    + Add
+                    <View
+                      style={[
+                        styles.progressFill,
+                        { width: progressWidth },
+                      ]}
+                    />
+                  </View>
+
+                  <View style={styles.statsRow}>
+                    <View style={styles.stat}>
+                      <Text style={styles.statValue}>
+                        {progress.total}
+                      </Text>
+                      <Text style={styles.statLabel}>
+                        Total
+                      </Text>
+                    </View>
+
+                    <View style={styles.stat}>
+                      <Text style={styles.statValue}>
+                        {progress.purchased}
+                      </Text>
+                      <Text style={styles.statLabel}>
+                        Purchased
+                      </Text>
+                    </View>
+
+                    <View style={styles.stat}>
+                      <Text style={styles.statValue}>
+                        {progress.remaining}
+                      </Text>
+                      <Text style={styles.statLabel}>
+                        Remaining
+                      </Text>
+                    </View>
+                  </View>
+
+                  {progress.total > 0 &&
+                    progress.remaining === 0 && (
+                      <Text style={styles.successText}>
+                        ✓ All items purchased!
+                      </Text>
+                    )}
+                </View>
+
+                <View style={styles.addContainer}>
+                  <Text style={styles.addTitle}>
+                    Add a new item
                   </Text>
+
+                  <View style={styles.inputRow}>
+                    <TextInput
+                      style={styles.input}
+                      value={itemName}
+                      onChangeText={handleItemNameChange}
+                      placeholder="e.g. Apples"
+                      placeholderTextColor="#8CA99A"
+                      maxLength={100}
+                      editable={!isAdding}
+                      returnKeyType="done"
+                      onSubmitEditing={(): void => {
+                        void handleAddItem();
+                      }}
+                      accessibilityLabel="Item name"
+                    />
+
+                    <Pressable
+                      style={[
+                        styles.addButton,
+                        !canAddItem &&
+                          styles.disabledButton,
+                      ]}
+                      disabled={!canAddItem}
+                      onPress={(): void => {
+                        void handleAddItem();
+                      }}
+                      accessibilityRole="button"
+                      accessibilityLabel="Add shopping item"
+                      accessibilityState={{
+                        disabled: !canAddItem,
+                        busy: isAdding,
+                      }}
+                    >
+                      {isAdding ? (
+                        <ActivityIndicator
+                          size="small"
+                          color="#FFFFFF"
+                        />
+                      ) : (
+                        <Text
+                          style={[
+                            styles.addButtonText,
+                            !canAddItem &&
+                              styles.disabledButtonText,
+                          ]}
+                        >
+                          + Add
+                        </Text>
+                      )}
+                    </Pressable>
+                  </View>
+
+                  <Text style={styles.characterCount}>
+                    {itemName.length}/100
+                  </Text>
+
+                  {addError !== null && (
+                    <Text style={styles.addErrorText}>
+                      {addError}
+                    </Text>
+                  )}
+                </View>
+
+                {actionError !== null && (
+                  <View style={styles.errorContainer}>
+                    <Text style={styles.actionErrorText}>
+                      {actionError}
+                    </Text>
+
+                    <Pressable
+                      onPress={clearActionError}
+                      accessibilityRole="button"
+                      accessibilityLabel="Dismiss error"
+                    >
+                      <Text style={styles.dismissErrorText}>
+                        Dismiss
+                      </Text>
+                    </Pressable>
+                  </View>
                 )}
-              </Pressable>
-            </View>
-            
-            <Text style={styles.characterCount}>
-              {itemName.length}/100
-            </Text>
-            
-            {addError !== null && (
-              <Text style={styles.addErrorText}>
-                {addError}
-              </Text>
-            )}
-          </View>
-            <View style={styles.summaryContainer}>
-              <Text style={styles.summaryText}>
-                {items.length} items
-              </Text>
 
-              <Text style={styles.connectionText}>
-                ● List loaded
-              </Text>
-            </View>
+                {progress.total === 0 && (
+                  <View style={styles.emptyContainer}>
+                    <Text style={styles.emptyIcon}>
+                      🛍️
+                    </Text>
 
-            {deleteError !== null && (
-              <View style={styles.deleteErrorContainer}>
-                <Text style={styles.deleteErrorText}>
-                  {deleteError}
-                </Text>
-                
-                <Pressable
-                  onPress={(): void => {
-                    setDeleteError(null);
-                  }}
-                  accessibilityRole="button"
-                  accessibilityLabel="Dismiss error"
-                >
-                  <Text style={styles.dismissErrorText}>
-                    Dismiss
-                  </Text>
-                </Pressable>
-              </View>
-            )}
+                    <Text style={styles.emptyTitle}>
+                      Your shopping list is empty
+                    </Text>
 
-            {updateError !== null && (
-              <View style={styles.deleteErrorContainer}>
-                <Text style={styles.deleteErrorText}>
-                  {updateError}
-                </Text>
-                
-                <Pressable
-                  onPress={(): void => {
-                    setUpdateError(null);
-                  }}
-                  accessibilityRole="button"
-                  accessibilityLabel="Dismiss update error"
-                >
-                  <Text style={styles.dismissErrorText}>
-                    Dismiss
-                  </Text>
-                </Pressable>
-              </View>
-            )}
-
-            {/* Typing the FlatList component */}
-            <FlatList<ShoppingItem>
-              data={items}
-              renderItem={renderItem}
-              keyExtractor={
-                (item: ShoppingItem): string => item.id
-              }
-              keyboardShouldPersistTaps="handled"
-              ListEmptyComponent={renderEmptyList}
-              contentContainerStyle={
-                styles.listContent
-              }
-              style={styles.list}
-            />
-          </>
+                    <Text style={styles.emptyText}>
+                      Add your first shopping item above.
+                    </Text>
+                  </View>
+                )}
+              </>
+            }
+          />
         )}
       </SafeAreaView>
     </SafeAreaProvider>
@@ -656,25 +488,6 @@ const styles = StyleSheet.create({
     color: '#B5CFC1',
     marginTop: 8,
   },
-  summaryContainer: {
-    backgroundColor: '#294038',
-    marginHorizontal: 24,
-    marginBottom: 16,
-    padding: 16,
-    borderRadius: 12,
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'center',
-  },
-  summaryText: {
-    fontSize: 16,
-    fontWeight: '600',
-    color: '#FFFFFF',
-  },
-  connectionText: {
-    fontSize: 13,
-    color: '#81D6A4',
-  },
   list: {
     flex: 1,
   },
@@ -683,75 +496,69 @@ const styles = StyleSheet.create({
     paddingHorizontal: 24,
     paddingBottom: 24,
   },
-  itemContainer: {
+  progressContainer: {
     backgroundColor: '#294038',
     borderRadius: 12,
     padding: 16,
-    marginBottom: 12,
+    marginBottom: 16,
+  },
+  progressHeader: {
     flexDirection: 'row',
+    justifyContent: 'space-between',
     alignItems: 'center',
+    marginBottom: 14,
   },
-  itemName: {
-    flex: 1,
-    fontSize: 17,
+  cardTitle: {
+    fontSize: 16,
+    fontWeight: '600',
     color: '#FFFFFF',
   },
-  purchasedItem: {
-    textDecorationLine: 'line-through',
-    color: '#B5CFC1',
+  percentage: {
+    fontSize: 24,
+    fontWeight: 'bold',
+    color: '#81D6A4',
   },
-  emptyContainer: {
+  progressTrack: {
+    height: 10,
+    backgroundColor: '#40584C',
+    borderRadius: 5,
+    overflow: 'hidden',
+  },
+  progressFill: {
+    height: '100%',
+    backgroundColor: '#81D6A4',
+    borderRadius: 5,
+  },
+  statsRow: {
+    flexDirection: 'row',
+    marginTop: 18,
+  },
+  stat: {
     flex: 1,
-    justifyContent: 'center',
     alignItems: 'center',
-    padding: 20,
   },
-  emptyIcon: {
-    fontSize: 64,
-    marginBottom: 20,
-  },
-  emptyTitle: {
-    fontSize: 20,
+  statValue: {
+    fontSize: 24,
     fontWeight: 'bold',
     color: '#FFFFFF',
-    textAlign: 'center',
   },
-  emptyText: {
-    fontSize: 15,
+  statLabel: {
+    fontSize: 12,
     color: '#B5CFC1',
-    textAlign: 'center',
-    marginTop: 10,
+    marginTop: 4,
   },
-  centerContainer: {
-    flex: 1,
-    justifyContent: 'center',
-    alignItems: 'center',
-    padding: 24,
-  },
-  loadingText: {
-    color: '#B5CFC1',
-    fontSize: 15,
-    marginTop: 16,
-    textAlign: 'center',
-  },
-  errorTitle: {
-    color: '#FF9D9D',
-    fontSize: 20,
-    fontWeight: 'bold',
-    textAlign: 'center',
-  },
-  errorText: {
-    color: '#FFCDCD',
+  successText: {
+    color: '#81D6A4',
     fontSize: 14,
+    fontWeight: '600',
     textAlign: 'center',
-    marginTop: 12,
+    marginTop: 16,
   },
   addContainer: {
     backgroundColor: '#294038',
-    marginHorizontal: 24,
-    marginBottom: 16,
-    padding: 16,
     borderRadius: 12,
+    padding: 16,
+    marginBottom: 16,
   },
   addTitle: {
     fontSize: 16,
@@ -808,34 +615,65 @@ const styles = StyleSheet.create({
     color: '#FF9D9D',
     marginTop: 10,
   },
-  deleteButton: {
-    backgroundColor: '#493535',
-    borderRadius: 8,
-    width: 44,
-    height: 44,
-    marginLeft: 12,
-    justifyContent: 'center',
+  sectionHeader: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
     alignItems: 'center',
+    paddingTop: 12,
+    paddingBottom: 12,
   },
-  deleteButtonText: {
-    color: '#FF9D9D',
+  sectionTitle: {
     fontSize: 20,
     fontWeight: 'bold',
+    color: '#FFFFFF',
   },
-  disabledDeleteButton: {
-    opacity: 0.5,
+  purchasedSectionTitle: {
+    color: '#81D6A4',
   },
-  deleteErrorContainer: {
+  sectionCount: {
+    fontSize: 13,
+    color: '#B5CFC1',
+  },
+  emptySection: {
+    paddingVertical: 12,
+    paddingHorizontal: 8,
+    marginBottom: 10,
+  },
+  emptySectionText: {
+    fontSize: 14,
+    color: '#B5CFC1',
+  },
+  emptyContainer: {
+    alignItems: 'center',
+    paddingVertical: 32,
+    paddingHorizontal: 12,
+  },
+  emptyIcon: {
+    fontSize: 56,
+    marginBottom: 16,
+  },
+  emptyTitle: {
+    fontSize: 20,
+    fontWeight: 'bold',
+    color: '#FFFFFF',
+    textAlign: 'center',
+  },
+  emptyText: {
+    fontSize: 15,
+    color: '#B5CFC1',
+    textAlign: 'center',
+    marginTop: 10,
+  },
+  errorContainer: {
     backgroundColor: '#493535',
     borderRadius: 8,
-    marginHorizontal: 24,
     marginBottom: 16,
     padding: 12,
     flexDirection: 'row',
     alignItems: 'center',
     gap: 12,
   },
-  deleteErrorText: {
+  actionErrorText: {
     flex: 1,
     color: '#FFCDCD',
     fontSize: 14,
@@ -845,31 +683,28 @@ const styles = StyleSheet.create({
     fontSize: 14,
     fontWeight: '600',
   },
-  toggleButton: {
-    width: 44,
-    height: 44,
-    marginRight: 12,
+  centerContainer: {
+    flex: 1,
     justifyContent: 'center',
     alignItems: 'center',
+    padding: 24,
   },
-  disabledToggleButton: {
-    opacity: 0.6,
+  loadingText: {
+    color: '#B5CFC1',
+    fontSize: 15,
+    marginTop: 16,
+    textAlign: 'center',
   },
-  checkbox: {
-    width: 28,
-    height: 28,
-    borderRadius: 14,
-    borderWidth: 2,
-    borderColor: '#81D6A4',
-    justifyContent: 'center',
-    alignItems: 'center',
-  },
-  checkedCheckbox: {
-    backgroundColor: '#81D6A4',
-  },
-  checkmark: {
-    fontSize: 18,
+  errorTitle: {
+    color: '#FF9D9D',
+    fontSize: 20,
     fontWeight: 'bold',
-    color: '#14251F',
+    textAlign: 'center',
+  },
+  errorText: {
+    color: '#FFCDCD',
+    fontSize: 14,
+    textAlign: 'center',
+    marginTop: 12,
   },
 });
